@@ -21,6 +21,13 @@ namespace IMS_Backend.Controllers
         public int? Quantity { get; set; }
     };
 
+    public class AdjustStockDto
+    {
+        public int ProductId { get; set; }
+        public int Delta { get; set; }
+        public string? Reason { get; set; }
+    }
+
     [ApiController]
     [Route("api/[controller]")]
     [Authorize]
@@ -84,6 +91,54 @@ namespace IMS_Backend.Controllers
                 .OrderByDescending(p => p.Id)
                 .ToList();
             return Ok(products);
+        }
+
+        [HttpGet]
+        [Route("LowStock")]
+        public IActionResult LowStock()
+        {
+            if (!TryGetUserId(out int userId))
+                return Unauthorized();
+
+            var products = _context.Products
+                .Where(prod =>
+                    prod.UserId == userId &&
+                    (prod.IsActive == null || prod.IsActive == true) &&
+                    (prod.Quantity ?? 0) <= prod.Reorder_level)
+                .OrderBy(p => p.Name)
+                .ToList();
+
+            return Ok(products);
+        }
+
+        [HttpPost]
+        [Route("AdjustStock")]
+        public IActionResult AdjustStock([FromBody] AdjustStockDto dto)
+        {
+            if (!TryGetUserId(out int userId))
+                return Unauthorized();
+
+            if (dto.Delta == 0)
+                return BadRequest(new { message = "Quantity change cannot be zero." });
+
+            var product = FindOwnedProduct(dto.ProductId, userId);
+            if (product == null)
+                return NotFound(new { message = "Product not found" });
+
+            var newQty = (product.Quantity ?? 0) + dto.Delta;
+            if (newQty < 0)
+                return Conflict(new { message = "Adjustment would make quantity negative." });
+
+            product.Quantity = newQty;
+            _context.SaveChanges();
+
+            return Ok(new
+            {
+                message = "Stock updated",
+                productId = product.Id,
+                quantity = product.Quantity,
+                reason = dto.Reason
+            });
         }
 
         [HttpGet]

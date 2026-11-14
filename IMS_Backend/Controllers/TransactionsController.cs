@@ -1,10 +1,8 @@
 ﻿using IMS_Backend.DBCommection;
 using IMS_Backend.Models;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
-using System.Transactions;
 
 namespace IMS_Backend.Controllers
 {
@@ -15,8 +13,6 @@ namespace IMS_Backend.Controllers
         public int prodId { get; set; }
         public int price { get; set; }
         public int quantity { get; set; }
-
-
     }
 
     [ApiController]
@@ -26,58 +22,102 @@ namespace IMS_Backend.Controllers
     {
         readonly MyApplicationDB _context = context;
 
+        [HttpGet("GetAll")]
+        public IActionResult GetAll()
+        {
+            if (!TryGetUserId(out int userId))
+                return Unauthorized();
+
+            var sales = _context.transactions
+                .Where(t => t.UserId == userId)
+                .OrderByDescending(t => t.tran_Date)
+                .Select(t => new
+                {
+                    t.ID,
+                    t.prodId,
+                    t.name,
+                    t.quantity,
+                    t.price,
+                    t.Original_Cost,
+                    t.tran_Date
+                })
+                .ToList();
+
+            return Ok(sales);
+        }
 
         [HttpPost("Insert")]
-        public IActionResult Insert([FromBody] List< CartProdTDO> check)
+        public IActionResult Insert([FromBody] List<CartProdTDO> check)
         {
-            int userid =Convert.ToInt32(User.FindFirstValue(ClaimTypes.NameIdentifier));
+            if (!TryGetUserId(out int userId))
+                return Unauthorized();
 
-            if (check.Count > 0)
+            if (check == null || check.Count == 0)
+                return BadRequest(new { message = "Cart is empty." });
+
+            using var dbTx = _context.Database.BeginTransaction();
+            try
             {
-                var finaldata = new List<Transactions>();
-                foreach (var a in check)
+                foreach (var item in check)
                 {
-                    finaldata.Add(new Transactions
+                    if (item.quantity <= 0)
                     {
-                        name = a.name,
-                        UserId = userid,
-                        prodId = a.id,
-                        price = a.price,
-                        quantity = a.quantity,
-                        Original_Cost = 0,
+                        dbTx.Rollback();
+                        return BadRequest(new { message = "Quantity must be greater than zero." });
+                    }
+
+                    var productId = item.id > 0 ? item.id : item.prodId;
+                    var product = _context.Products.FirstOrDefault(p =>
+                        p.Id == productId && p.UserId == userId);
+
+                    if (product == null)
+                    {
+                        dbTx.Rollback();
+                        return NotFound(new { message = $"Product {item.name} not found." });
+                    }
+
+                    var currentQty = product.Quantity ?? 0;
+                    if (currentQty < item.quantity)
+                    {
+                        dbTx.Rollback();
+                        return Conflict(new { message = $"Insufficient stock for {product.Name}." });
+                    }
+
+                    product.Quantity = currentQty - item.quantity;
+                    _context.transactions.Add(new Transactions
+                    {
+                        name = product.Name,
+                        UserId = userId,
+                        prodId = product.Id,
+                        price = product.Price,
+                        quantity = item.quantity,
+                        Original_Cost = product.Original_Cost,
                         tran_Date = DateTime.UtcNow
                     });
                 }
-                foreach(var prod in finaldata)
-                {
-                    try
-                    {
-                        _context.transactions.Add(prod);
-                        var products = _context.Products.FirstOrDefault(prod2 =>
 
-                            prod2.UserId == userid && prod.prodId == prod2.Id
-                        );
-                        if(products != null)
-                        {
-                            products.Quantity = (int?)(products.Quantity - prod.quantity);
-                        }
-                        
-                        _context.SaveChanges();
-
-                    }
-                    catch(Exception ex)
-                    {
-                        Console.WriteLine("EX : "+ ex.InnerException?.Message);
-                    }
-                    
-                }
+                _context.SaveChanges();
+                dbTx.Commit();
+                return Ok(new { message = "Sale completed." });
             }
-            return Ok();
+            catch
+            {
+                dbTx.Rollback();
+                return StatusCode(500, new { message = "Failed to complete sale." });
+            }
+        }
+
+        bool TryGetUserId(out int userId)
+        {
+            var strUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (string.IsNullOrEmpty(strUserId))
+            {
+                userId = 0;
+                return false;
+            }
+
+            userId = Convert.ToInt32(strUserId);
+            return true;
         }
     }
-
-
-    
 }
-
-   

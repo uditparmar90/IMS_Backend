@@ -53,7 +53,7 @@ namespace IMS_Backend.Controllers
         {
             // 1. Fetch the actual user from the datab  ase
             // We use FirstOrDefault instead of Any() because we need the user object data (ID, Role) for the token.
-            var dbUser = _context.ClsUsers.FirstOrDefault(u => u.Email == dto.Email && u.Password == dto.Password);
+            var dbUser = _context.ClsUsers.FirstOrDefault(u => u.Email == dto.Email && u.Password == HashPassword(dto.Password));
 
             // 2. Check if user exists
             if (dbUser == null)
@@ -64,7 +64,7 @@ namespace IMS_Backend.Controllers
             // 3. Generate token using the Database User object (which has the ID and Role),
             // NOT the DTO (which only has Email and Password).
             var token = GenerateJwtToken(dbUser);
-            var userData = new ClsUsers { ID = dbUser.ID, Name = dbUser.Name, Password = dbUser.Password, Email = dbUser.Email, Role = dbUser.Role };
+            var userData = new { dbUser.ID, dbUser.Name, dbUser.Email, dbUser.Role };
             return Ok(new { token, userInfo = userData });
         }
 
@@ -83,7 +83,7 @@ namespace IMS_Backend.Controllers
                 var newUser = new ClsUsers
                 {
                     Email = user.Email,
-                    Password = user.Password,
+                    Password = HashPassword(user.Password),
                     Name = user.Name,
                     Role = user.Role,
                     created = DateTime.Now
@@ -112,6 +112,18 @@ namespace IMS_Backend.Controllers
 
             }
             return Ok();
+        }
+
+
+        private string HashPassword(string input)
+        {
+            using (var sha256 = System.Security.Cryptography.SHA256.Create())
+            {
+                var bytes = Encoding.UTF8.GetBytes(input);
+                var hashBytes = sha256.ComputeHash(bytes);
+                return Convert.ToBase64String(hashBytes);
+                
+            }
         }
     }
 
