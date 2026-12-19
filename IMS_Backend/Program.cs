@@ -97,19 +97,30 @@ var app = builder.Build();
 
 // Middleware Pipeline Order
 app.UseCors("AllowAngularApp");
+//if (app.Environment.IsDevelopment())
+//{
+//    app.UseSwagger();
+//    app.UseSwaggerUI();
+//}
 
-if (app.Environment.IsDevelopment())
+app.UseSwagger();
+
+app.UseSwaggerUI(c =>
 {
-    app.UseSwagger();
-    app.UseSwaggerUI();
-}
+    c.SwaggerEndpoint(
+        "/swagger/v1/swagger.json",
+        "IMS API v1"
+    );
+
+    c.RoutePrefix = "swagger";
+});
 
 //app.UseHttpsRedirection();
 
 // IMPORTANT: Authentication must come before Authorization
 app.UseAuthentication();
 app.UseAuthorization();
-
+//app.MapGet("/", () => "IMS Backend API is running successfully!");
 app.MapControllers();
 
 app.Run();
